@@ -1,0 +1,45 @@
+---
+description: Customer App workspace layout — SmartPrism frontend, SPFCustomerAPI backend, SPFNet read-only reference
+alwaysApply: true
+---
+
+# Customer App — Workspace Rules
+
+Follow these rules for every prompt and instruction in this workspace.
+
+## Repository boundaries
+
+| Role | Path | Policy |
+|------|------|--------|
+| **Mobile frontend** | `C:\xampp8\SmartPrism` | All React Native / Expo app code lives here |
+| **Customer API backend** | `C:\xampp8\htdocs\SPFCustomerAPI` | All Customer App API code lives here |
+| **LMS reference** | `C:\xampp8\htdocs\SPFNet` | **Read-only.** Use for BRD, schema, legacy patterns, and shared LMS table definitions. **Never create, edit, or delete files in SPFNet.** |
+
+When prompts in `SPFNet/docs/CustomerApp_Prompts.md` reference `app/Modules/CustomerApi/`, implement the equivalent under **SPFCustomerAPI** — not inside SPFNet.
+
+BRD and prompt specs: `SPFNet/docs/CustomerApp_BRD.md`, `SPFNet/docs/CustomerApp_Prompts.md`.
+
+## Shared backend context
+
+- **Stack:** CodeIgniter 4, PHP 8.2, SQL Server
+- **API base route:** `/api/v1/customer/`
+- **Standard response envelope:**
+  - success → `{ "status": "success", "data": {...}, "message": "OK" }`
+  - error → `{ "status": "error", "code": "ERROR_CODE", "message": "...", "data": null }`
+- **Timestamps:** `DATETIME2`, Asia/Kolkata (IST). New tables prefixed `cust_`.
+- **Never write to (read-only LMS tables):** `ci_loan_emi_schedule`, `ci_loan_emi_collection`, `ci_application`, `ci_customer`, `ci_users`, `ci_roles`, `ci_receipts`
+- **Core read-only tables used:** `ci_customer`, `ci_application`, `ci_application_status`, `ci_loan_emi_schedule`, `ci_loan_emi_collection`, `ci_general_settings`, `ci_receipts`
+- **UPI VPA + settings:** `config('Globals')->globals` — keys: `icici_loan_VPA`, `company_name`, `UPI_env`, `upi_merchant_code`
+- **QR library:** `endroid/qr-code` ^6.1 (already installed in LMS; install in SPFCustomerAPI if needed)
+
+## Mobile frontend context
+
+- **Stack:** React Native Expo SDK 51+, TypeScript
+- **Target:** Android API 34+ (Play Store)
+- **Security:** Block screenshots on both platforms (`FLAG_SECURE` / `expo-screen-capture`)
+
+## Implementation defaults
+
+- Match existing conventions in each repo before adding new patterns.
+- Keep changes scoped to SmartPrism or SPFCustomerAPI only.
+- If a task appears to require SPFNet changes, stop and propose an SPFCustomerAPI-only alternative.

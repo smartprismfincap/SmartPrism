@@ -1,0 +1,16 @@
+export const COLORS = {
+  paid:       '#28a745',
+  partial:    '#fd7e14',
+  upcoming:   '#6c757d',
+  overdue:    '#dc3545',
+  primary:    '#0d6efd',
+  background: '#f8f9fa',
+  white:      '#ffffff',
+  text:       '#212529',
+  textMuted:  '#6c757d',
+  border:     '#dee2e6',
+  danger:     '#dc3545',
+  warning:    '#ffc107',
+  success:    '#28a745',
+  card:       '#ffffff',
+};

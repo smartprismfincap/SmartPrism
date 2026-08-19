@@ -1,0 +1,68 @@
+{
+  "expo": {
+    "name": "SPF Finance",
+    "slug": "spf-finance-customer",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "scheme": "spfpay",
+    "extra": {
+      "privacyPolicyUrl": "https://YOUR_LMS_DOMAIN/privacy-policy"
+    },
+    "android": {
+      "package": "com.spffinance.customer",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#0d6efd",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "targetSdkVersion": 34,
+      "minSdkVersion": 26,
+      "permissions": [],
+      "intentFilters": [
+        {
+          "action": "android.intent.action.VIEW",
+          "autoVerify": true,
+          "data": [{ "scheme": "spfpay" }],
+          "category": [
+            "android.intent.category.DEFAULT",
+            "android.intent.category.BROWSABLE"
+          ]
+        }
+      ]
+    },
+    "ios": {
+      "bundleIdentifier": "com.spffinance.customer",
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Use Face ID to log in securely to your loan account."
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "targetSdkVersion": 34,
+            "extraPropertiesEntries": {
+              "android.useAndroidX": "true"
+            }
+          }
+        }
+      ],
+      "expo-local-authentication",
+      "expo-secure-store",
+      [
+        "expo-screen-capture",
+        { "preventScreenCapture": true }
+      ],
+      "expo-font"
+    ]
+  }
+}

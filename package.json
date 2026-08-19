@@ -1,0 +1,41 @@
+{
+  "name": "smartprism_expo_temp",
+  "version": "1.0.0",
+  "main": "index.ts",
+  "dependencies": {
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-navigation/bottom-tabs": "^7.18.16",
+    "@react-navigation/native": "^7.3.16",
+    "@react-navigation/native-stack": "^7.18.8",
+    "@tanstack/react-query": "^5.101.4",
+    "axios": "^1.19.0",
+    "expo": "~57.0.14",
+    "expo-build-properties": "~57.0.12",
+    "expo-constants": "~57.0.12",
+    "expo-font": "~57.0.1",
+    "expo-linking": "~57.0.6",
+    "expo-local-authentication": "~57.0.2",
+    "expo-screen-capture": "~57.0.2",
+    "expo-secure-store": "~57.0.1",
+    "expo-status-bar": "~57.0.1",
+    "react": "19.2.3",
+    "react-native": "0.86.2",
+    "react-native-qrcode-svg": "^6.3.21",
+    "react-native-safe-area-context": "^5.9.1",
+    "react-native-screens": "^4.27.0",
+    "react-native-svg": "15.15.4",
+    "react-native-toast-message": "^2.4.0",
+    "zustand": "^5.0.15"
+  },
+  "devDependencies": {
+    "@types/react": "~19.2.2",
+    "typescript": "~6.0.3"
+  },
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "web": "expo start --web"
+  },
+  "private": true
+}
