@@ -7,62 +7,46 @@ import { useQuery } from '@tanstack/react-query';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { AppStackParamList } from '../../navigation/AppStack';
 import { getLoans } from '../../api/loanApi';
-import { useAuthStore } from '../../stores/authStore';
+import { useAuthStore, VerifyLoan } from '../../stores/authStore';
 import { formatCurrency } from '../../utils/formatCurrency';
-import LoanCard, { LoanSummary } from '../../components/LoanCard';
-import SummaryTile from '../../components/SummaryTile';
+import { loanTypeLabel } from '../../utils/loanTypeLabel';
 import { COLORS } from '../../constants/colors';
 
 type Props = NativeStackScreenProps<AppStackParamList, 'Dashboard'>;
 
-// ── helpers ──────────────────────────────────────────────────────────────────
-function daysUntil(dateStr: string | null): number {
-  if (!dateStr) return Infinity;
-  const diff = new Date(dateStr).getTime() - Date.now();
-  return Math.ceil(diff / 86_400_000);
-}
-
-function formatShortDate(dateStr: string | null): string {
-  if (!dateStr) return '';
-  const d = new Date(dateStr);
-  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
-}
-
 export default function DashboardScreen({ navigation }: Props) {
-  const { customerName } = useAuthStore();
+  const { customerName, customer, verifyLoans } = useAuthStore();
 
-  const { data, isLoading, refetch, isRefetching } = useQuery({
+  // Try fetching full loans from /loans API; fall back to verifyLoans on error
+  const { data, isLoading, refetch, isRefetching, isError } = useQuery({
     queryKey: ['loans'],
     queryFn: () => getLoans().then((r) => r.data.data),
+    retry: 1,
   });
 
-  const loans: LoanSummary[] = useMemo(() => data?.loans ?? [], [data]);
+  const apiLoans = data?.loans ?? [];
 
-  // ── summary calculations ──────────────────────────────────────────────────
-  const totalOutstanding = useMemo(
-    () => loans.reduce((s, l) => s + (Number(l.outstanding) || 0), 0),
-    [loans]
-  );
+  // Use API loans if available; otherwise fall back to verify-time snapshot
+  const loans: VerifyLoan[] = useMemo(() => {
+    if (apiLoans.length > 0) return apiLoans;
+    return verifyLoans;
+  }, [apiLoans, verifyLoans]);
 
-  // Loan with the soonest next_emi_date (ignoring nulls)
-  const nextEmiLoan = useMemo(() => {
-    return loans
-      .filter((l) => l.next_emi_date)
-      .sort((a, b) => new Date(a.next_emi_date!).getTime() - new Date(b.next_emi_date!).getTime())[0] ?? null;
-  }, [loans]);
+  // ── Customer info card ───────────────────────────────────────────────────
+  const CustomerCard = customer ? (
+    <View style={styles.customerCard}>
+      <Text style={styles.customerName}>{customer.name}</Text>
+      {customer.phone ? <Text style={styles.customerDetail}>Phone: {customer.phone}</Text> : null}
+      {customer.email ? <Text style={styles.customerDetail}>Email: {customer.email}</Text> : null}
+      {customer.address ? <Text style={styles.customerDetail}>Address: {customer.address}</Text> : null}
+      {customer.pan ? <Text style={styles.customerDetail}>PAN: {customer.pan}</Text> : null}
+      {customer.aadhaar ? <Text style={styles.customerDetail}>Aadhaar: {customer.aadhaar}</Text> : null}
+    </View>
+  ) : null;
 
-  // Pay Now shortcut: show when next EMI ≤ 7 days away OR any loan has overdue
-  const urgentLoan = useMemo(() => {
-    const overdue = loans.find((l) => l.overdue_count > 0);
-    if (overdue) return overdue;
-    if (nextEmiLoan && daysUntil(nextEmiLoan.next_emi_date) <= 7) return nextEmiLoan;
-    return null;
-  }, [loans, nextEmiLoan]);
-
-  // ── header ────────────────────────────────────────────────────────────────
+  // ── Header ───────────────────────────────────────────────────────────────
   const ListHeader = (
     <>
-      {/* Welcome + Settings */}
       <View style={styles.header}>
         <View>
           <Text style={styles.welcomeLabel}>Welcome back,</Text>
@@ -80,57 +64,30 @@ export default function DashboardScreen({ navigation }: Props) {
         </TouchableOpacity>
       </View>
 
-      {/* Summary tiles row */}
+      {CustomerCard}
+
       <View style={styles.tilesRow}>
-        <SummaryTile
-          label="Active Loans"
-          value={String(loans.length)}
-          color={COLORS.primary}
-        />
-        <SummaryTile
-          label="Total Outstanding"
-          value={formatCurrency(totalOutstanding)}
-          color={COLORS.overdue}
-        />
-        <SummaryTile
-          label="Next EMI"
-          value={nextEmiLoan ? formatCurrency(nextEmiLoan.next_emi_amount ?? 0) : '—'}
-          subLabel={nextEmiLoan ? formatShortDate(nextEmiLoan.next_emi_date) : undefined}
-          color={COLORS.primary}
-          onPress={
-            nextEmiLoan
-              ? () => navigation.push('PayQR', { applicationCode: nextEmiLoan.application_code })
-              : undefined
-          }
-        />
+        <View style={styles.tile}>
+          <Text style={styles.tileValue}>{loans.length}</Text>
+          <Text style={styles.tileLabel}>Active Loans</Text>
+        </View>
+        <View style={styles.tile}>
+          <Text style={styles.tileValue}>
+            {formatCurrency(loans.reduce((s, l) => s + (l.sanction_amount || 0), 0))}
+          </Text>
+          <Text style={styles.tileLabel}>Total Sanctioned</Text>
+        </View>
       </View>
 
-      {/* Pay Now shortcut */}
-      {urgentLoan && (
-        <TouchableOpacity
-          style={styles.payNowBanner}
-          onPress={() => navigation.push('PayQR', { applicationCode: urgentLoan.application_code })}
-          accessibilityLabel={`Pay Now — ${formatCurrency(urgentLoan.next_emi_amount ?? urgentLoan.outstanding)} due ${formatShortDate(urgentLoan.next_emi_date)}`}
-          accessibilityRole="button"
-        >
-          <View>
-            <Text style={styles.payNowTitle}>
-              {urgentLoan.overdue_count > 0 ? '⚠ Overdue Payment' : '📅 EMI Due Soon'}
-            </Text>
-            <Text style={styles.payNowSub}>
-              {formatCurrency(urgentLoan.next_emi_amount ?? 0)}
-              {urgentLoan.next_emi_date ? `  ·  ${formatShortDate(urgentLoan.next_emi_date)}` : ''}
-            </Text>
-          </View>
-          <Text style={styles.payNowCta}>Pay Now ›</Text>
-        </TouchableOpacity>
+      {isError && verifyLoans.length > 0 && (
+        <Text style={styles.fallbackNote}>Showing data from login. Pull to refresh.</Text>
       )}
 
       <Text style={styles.sectionTitle}>Your Loans</Text>
     </>
   );
 
-  if (isLoading) {
+  if (isLoading && verifyLoans.length === 0) {
     return (
       <View style={styles.centered}>
         <ActivityIndicator size="large" color={COLORS.primary} />
@@ -161,14 +118,41 @@ export default function DashboardScreen({ navigation }: Props) {
           tintColor={COLORS.primary}
         />
       }
-      renderItem={({ item }) => (
-        <LoanCard
-          loan={item}
-          onPress={() => navigation.push('LoanDetail', { applicationCode: item.application_code })}
-        />
-      )}
-      ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
+      renderItem={({ item }) => <LoanRow loan={item} />}
+      ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
     />
+  );
+}
+
+// ── Loan card (works with VerifyLoan shape) ──────────────────────────────────
+function LoanRow({ loan }: { loan: VerifyLoan }) {
+  return (
+    <View style={styles.loanCard}>
+      <View style={styles.loanHeader}>
+        <Text style={styles.loanType}>{loanTypeLabel(loan.loan_type)}</Text>
+        <Text style={styles.loanNo}>{loan.loan_account_no || loan.loan_no || loan.application_code}</Text>
+      </View>
+
+      <View style={styles.loanGrid}>
+        <LoanField label="Sanctioned" value={formatCurrency(loan.sanction_amount)} />
+        <LoanField label="EMI" value={formatCurrency(loan.emi_amount)} />
+        <LoanField label="Interest" value={`${loan.interest_rate}%`} />
+        <LoanField label="Tenure" value={`${loan.loan_term} months`} />
+      </View>
+
+      {loan.application_date ? (
+        <Text style={styles.loanDate}>Applied: {loan.application_date}</Text>
+      ) : null}
+    </View>
+  );
+}
+
+function LoanField({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.loanFieldCell}>
+      <Text style={styles.loanFieldLabel}>{label}</Text>
+      <Text style={styles.loanFieldValue}>{value}</Text>
+    </View>
   );
 }
 
@@ -176,37 +160,35 @@ const styles = StyleSheet.create({
   list:          { paddingBottom: 32 },
   centered:      { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.background },
 
-  // Header
   header:        { backgroundColor: COLORS.primary, padding: 20, paddingTop: 48, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   welcomeLabel:  { color: 'rgba(255,255,255,0.75)', fontSize: 13 },
   welcomeName:   { color: COLORS.white, fontSize: 20, fontWeight: '800', maxWidth: 240 },
   settingsBtn:   { padding: 4 },
   settingsIcon:  { fontSize: 24 },
 
-  // Tiles
-  tilesRow:      { flexDirection: 'row', gap: 10, padding: 16, backgroundColor: COLORS.background },
+  customerCard:  { backgroundColor: COLORS.white, margin: 16, borderRadius: 12, padding: 16, elevation: 2, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 6 },
+  customerName:  { fontSize: 16, fontWeight: '700', color: COLORS.text, marginBottom: 8 },
+  customerDetail:{ fontSize: 13, color: COLORS.textMuted, marginBottom: 3 },
 
-  // Pay Now
-  payNowBanner:  {
-    marginHorizontal: 16,
-    marginBottom: 8,
-    backgroundColor: '#fff8e6',
-    borderRadius: 12,
-    padding: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderWidth: 1,
-    borderColor: COLORS.warning,
-  },
-  payNowTitle:   { fontSize: 13, fontWeight: '700', color: COLORS.text, marginBottom: 2 },
-  payNowSub:     { fontSize: 12, color: COLORS.textMuted },
-  payNowCta:     { fontSize: 14, fontWeight: '800', color: COLORS.primary },
+  tilesRow:      { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingBottom: 8, backgroundColor: COLORS.background },
+  tile:          { flex: 1, backgroundColor: COLORS.white, borderRadius: 10, padding: 14, alignItems: 'center', elevation: 1, shadowColor: '#000', shadowOpacity: 0.04, shadowRadius: 4 },
+  tileValue:     { fontSize: 18, fontWeight: '800', color: COLORS.primary },
+  tileLabel:     { fontSize: 11, color: COLORS.textMuted, marginTop: 4 },
 
-  // Section
-  sectionTitle:  { fontSize: 13, fontWeight: '700', color: COLORS.textMuted, paddingHorizontal: 16, paddingTop: 4, paddingBottom: 10, textTransform: 'uppercase', letterSpacing: 0.5 },
+  fallbackNote:  { fontSize: 11, color: COLORS.warning, textAlign: 'center', paddingVertical: 6 },
 
-  // Empty
+  sectionTitle:  { fontSize: 13, fontWeight: '700', color: COLORS.textMuted, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10, textTransform: 'uppercase', letterSpacing: 0.5 },
+
+  loanCard:      { backgroundColor: COLORS.white, marginHorizontal: 16, borderRadius: 12, padding: 16, elevation: 2, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 6, borderLeftWidth: 4, borderLeftColor: COLORS.primary },
+  loanHeader:    { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  loanType:      { fontSize: 15, fontWeight: '700', color: COLORS.text },
+  loanNo:        { fontSize: 11, color: COLORS.textMuted },
+  loanGrid:      { flexDirection: 'row', flexWrap: 'wrap' },
+  loanFieldCell: { width: '50%', marginBottom: 8 },
+  loanFieldLabel:{ fontSize: 11, color: COLORS.textMuted },
+  loanFieldValue:{ fontSize: 14, fontWeight: '700', color: COLORS.text },
+  loanDate:      { fontSize: 11, color: COLORS.textMuted, marginTop: 4 },
+
   emptyBox:      { alignItems: 'center', paddingVertical: 60, paddingHorizontal: 32 },
   emptyIcon:     { fontSize: 48, marginBottom: 12 },
   emptyText:     { fontSize: 16, fontWeight: '700', color: COLORS.text, marginBottom: 6 },

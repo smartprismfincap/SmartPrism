@@ -10,6 +10,8 @@ import { register } from '../../api/authApi';
 import MPINInput from '../../components/MPINInput';
 import { COLORS } from '../../constants/colors';
 import Toast from 'react-native-toast-message';
+import { storageSet } from '../../utils/storage';
+import { REGISTERED_MOBILE_KEY } from '../../stores/authStore';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'SetMPIN'>;
 
@@ -41,7 +43,7 @@ const STRENGTH_COLOR: Record<Strength, string> = {
 };
 
 export default function SetMPINScreen({ route, navigation }: Props) {
-  const { mobile, otp_token, dob } = route.params;
+  const { mobile, otp_token } = route.params;
   const [mpin, setMpin]     = useState('');
   const [mpin2, setMpin2]   = useState('');
   const [agreed, setAgreed] = useState(false);
@@ -74,7 +76,8 @@ export default function SetMPINScreen({ route, navigation }: Props) {
     if (!validate()) return;
     setLoading(true);
     try {
-      await register({ mobile, otp_token, dob, mpin });
+      await register({ otp_token, mpin, mpin_confirm: mpin2 });
+      await storageSet(REGISTERED_MOBILE_KEY, mobile);
       Toast.show({ type: 'success', text1: 'Account created! Please log in.' });
       navigation.replace('MPINLogin', { mobile });
     } catch (e: any) {

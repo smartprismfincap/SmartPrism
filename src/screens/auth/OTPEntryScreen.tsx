@@ -7,7 +7,8 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { AuthStackParamList } from '../../navigation/AuthStack';
 import { sendOtp } from '../../api/authApi';
 import { COLORS } from '../../constants/colors';
-import Toast from 'react-native-toast-message';
+import { extractDevOtp } from '../../utils/devOtp';
+import { logApiError } from '../../utils/apiError';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'OTPEntry'>;
 
@@ -36,10 +37,12 @@ export default function OTPEntryScreen({ navigation }: Props) {
     if (!validate()) return;
     setLoading(true);
     try {
-      await sendOtp(mobile);
-      navigation.navigate('OTPVerify', { mobile });
+      const res = await sendOtp(mobile);
+      const devOtp = extractDevOtp(res);
+      navigation.navigate('OTPVerify', { mobile, devOtp });
     } catch (e: any) {
-      Toast.show({ type: 'error', text1: e?.response?.data?.message ?? 'Failed to send OTP' });
+      logApiError(e, 'auth/sendOtp');
+      setError(e?.response?.data?.message ?? e?.message ?? 'Failed to send OTP');
     } finally {
       setLoading(false);
     }
@@ -86,6 +89,15 @@ export default function OTPEntryScreen({ navigation }: Props) {
             ? <ActivityIndicator color={COLORS.white} />
             : <Text style={styles.btnText}>Send OTP</Text>}
         </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          accessibilityLabel="Back to MPIN login"
+          accessibilityRole="button"
+          style={styles.backBtn}
+        >
+          <Text style={styles.backText}>← Back to MPIN login</Text>
+        </TouchableOpacity>
       </View>
     </KeyboardAvoidingView>
   );
@@ -104,4 +116,6 @@ const styles = StyleSheet.create({
   btn:         { backgroundColor: COLORS.primary, borderRadius: 10, padding: 15, alignItems: 'center', marginTop: 24 },
   btnDisabled: { opacity: 0.6 },
   btnText:     { color: COLORS.white, fontSize: 16, fontWeight: '700' },
+  backBtn:     { marginTop: 20, alignItems: 'center' },
+  backText:    { color: COLORS.primary, fontSize: 13 },
 });

@@ -13,6 +13,7 @@
  */
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { API_BASE_URL, TIMEOUT_MS } from '../constants/apiConfig';
+import { logApiError } from '../utils/apiError';
 
 export const ACCESS_TOKEN_KEY  = 'spf_access_token';
 export const REFRESH_TOKEN_KEY = 'spf_refresh_token';
@@ -56,6 +57,7 @@ const drainQueue = (token: string | null) => {
 api.interceptors.response.use(
   (res) => res,
   async (error: AxiosError) => {
+    logApiError(error, 'api');
     // Network / no response
     if (!error.response) {
       return Promise.reject(

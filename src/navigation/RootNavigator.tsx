@@ -43,7 +43,7 @@ function AuthenticatedRoot() {
 
 // ── Root ─────────────────────────────────────────────────────────────────────
 export default function RootNavigator() {
-  const { isAuthenticated, loadStoredSession } = useAuthStore();
+  const { isAuthenticated, loadStoredSession, registeredMobile } = useAuthStore();
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -56,7 +56,7 @@ export default function RootNavigator() {
         ? <SplashScreen />
         : isAuthenticated
           ? <AuthenticatedRoot />
-          : <AuthStack />}
+          : <AuthStack registeredMobile={registeredMobile} />}
     </NavigationContainer>
   );
 }

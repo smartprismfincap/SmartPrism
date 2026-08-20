@@ -1,22 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, Alert,
-  Linking, Modal, ActivityIndicator, Switch, ScrollView,
+  Linking, Modal, ActivityIndicator, ScrollView,
 } from 'react-native';
 import Constants from 'expo-constants';
-import * as LocalAuthentication from 'expo-local-authentication';
-import * as SecureStore from 'expo-secure-store';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { AppStackParamList } from '../../navigation/AppStack';
 import { logoutApi } from '../../api/authApi';
-import { deleteProfile, updateProfile } from '../../api/paymentApi';
+import { deleteProfile } from '../../api/paymentApi';
 import { useAuthStore } from '../../stores/authStore';
 import { maskMobile } from '../../utils/maskMobile';
 import { COLORS } from '../../constants/colors';
 
 type Props = NativeStackScreenProps<AppStackParamList, 'Settings'>;
-
-const BIOMETRIC_KEY = 'spf_biometric_enabled';
 
 export default function SettingsScreen(_props: Props) {
   const { logout: storeLogout, customerName } = useAuthStore();
@@ -24,40 +20,9 @@ export default function SettingsScreen(_props: Props) {
   const privacyUrl                  = (Constants.expoConfig?.extra as any)?.privacyPolicyUrl ?? '';
   const appVersion                  = Constants.expoConfig?.version ?? '—';
 
-  // Biometric state
-  const [bioSupported, setBioSupported]   = useState(false);
-  const [bioEnabled, setBioEnabled]       = useState(false);
-  const [bioToggling, setBioToggling]     = useState(false);
-
   // Delete account modal
   const [deleteModal, setDeleteModal] = useState(false);
   const [deleting, setDeleting]       = useState(false);
-
-  useEffect(() => {
-    // Load persisted biometric preference from SecureStore
-    SecureStore.getItemAsync(BIOMETRIC_KEY).then((val) => {
-      setBioEnabled(val === 'true');
-    });
-
-    // Check hardware availability
-    Promise.all([
-      LocalAuthentication.hasHardwareAsync(),
-      LocalAuthentication.isEnrolledAsync(),
-    ]).then(([hw, enrolled]) => setBioSupported(hw && enrolled));
-  }, []);
-
-  const handleBiometricToggle = async (value: boolean) => {
-    setBioToggling(true);
-    try {
-      await SecureStore.setItemAsync(BIOMETRIC_KEY, String(value));
-      await updateProfile({ biometric_enabled: value });
-      setBioEnabled(value);
-    } catch {
-      Alert.alert('Error', 'Failed to update biometric preference. Please try again.');
-    } finally {
-      setBioToggling(false);
-    }
-  };
 
   const handleLogout = async () => {
     try { await logoutApi(); } catch {}
@@ -96,27 +61,6 @@ export default function SettingsScreen(_props: Props) {
       {/* ── Security ── */}
       <Text style={styles.sectionLabel}>SECURITY</Text>
       <View style={styles.card}>
-        {bioSupported && (
-          <View style={[styles.row, styles.rowBorder]}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.rowText}>Biometric Login</Text>
-              <Text style={styles.rowSub}>Use fingerprint / Face ID to log in</Text>
-            </View>
-            {bioToggling
-              ? <ActivityIndicator size="small" color={COLORS.primary} style={{ marginLeft: 8 }} />
-              : (
-                <Switch
-                  value={bioEnabled}
-                  onValueChange={handleBiometricToggle}
-                  trackColor={{ false: COLORS.border, true: COLORS.primary }}
-                  thumbColor={COLORS.white}
-                  accessibilityLabel="Toggle biometric login"
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: bioEnabled }}
-                />
-              )}
-          </View>
-        )}
         <TouchableOpacity
           style={styles.row}
           onPress={() => Linking.openURL(privacyUrl)}
