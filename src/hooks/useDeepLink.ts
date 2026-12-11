@@ -62,6 +62,7 @@ export function useDeepLink() {
         await submitCallback({
           application_code: params.application_code,
           txn_id:           params.txnId,
+          txn_ref:          params.txnRef,
           response_code:    params.responseCode,
           status:           params.status,
         });

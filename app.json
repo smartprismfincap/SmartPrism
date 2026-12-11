@@ -1,10 +1,15 @@
 {
   "expo": {
-    "name": "SPF Finance",
+    "name": "Smart Prism",
     "slug": "spf-finance-customer",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/icon.jpeg",
+    "splash": {
+      "image": "./assets/icon.jpeg",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
     "userInterfaceStyle": "light",
     "scheme": "spfpay",
     "extra": {
@@ -13,14 +18,53 @@
         "projectId": "783aead4-1800-4590-af4b-750826a00569"
       }
     },
+    "plugins": [
+      "expo-local-authentication",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "manifestQueries": {
+              "intent": [
+                {
+                  "action": "android.intent.action.VIEW",
+                  "data": { "scheme": "upi" }
+                }
+              ]
+            }
+          },
+          "ios": {
+            "infoPlist": {
+              "NSFaceIDUsageDescription": "Smart Prism uses Face ID to let you log in without entering your MPIN."
+            }
+          }
+        }
+      ]
+    ],
     "android": {
       "package": "com.spffinance.customer",
+      "softwareKeyboardLayoutMode": "resize",
       "versionCode": 1,
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.VIBRATE"
+      ],
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.READ_CONTACTS"
+      ],
       "adaptiveIcon": {
-        "backgroundColor": "#0d6efd",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#ffffff",
+        "foregroundImage": "./assets/icon.jpeg"
       }
     },
     "ios": {
@@ -28,7 +72,7 @@
       "supportsTablet": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/logo.png"
     }
   }
 }

@@ -1,7 +1,7 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet,
-  Animated, UIManager, Platform, LayoutAnimation,
+  UIManager, Platform, LayoutAnimation,
 } from 'react-native';
 import StatusBadge from './StatusBadge';
 import { EMIItem } from './ScheduleSummaryBar';
@@ -21,25 +21,42 @@ const ROW_TINT: Record<string, string> = {
 };
 
 function formatDate(dateStr: string): string {
+  if (!dateStr) return '—';
   const d = new Date(dateStr);
   if (isNaN(d.getTime())) return dateStr;
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+function daysFromNow(dateStr: string): number {
+  if (!dateStr) return NaN;
+  const diff = new Date(dateStr).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0);
+  return Math.ceil(diff / 86_400_000);
+}
+
 interface Props {
-  item:        EMIItem;
-  onPay:       (emiCode: string, amount: number) => void;
+  item:  EMIItem;
+  onPay: (emiCode: string, amount: number) => void;
 }
 
 export default function EMIRow({ item, onPay }: Props) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = React.useState(false);
   const status = (item.status ?? 'UPCOMING').toUpperCase();
 
-  const remainingDue = Math.max(
+  const amountPending = Math.max(
     0,
-    Number(item.emi_amount ?? 0) - Number(item.amount_paid ?? 0)
+    item.remaining != null
+      ? Number(item.remaining)
+      : Number(item.emi_amount ?? 0) - Number(item.amount_paid ?? 0)
   );
-  const canPay = (status === 'OVERDUE' || status === 'PARTIAL') && remainingDue > 0;
+  const canPay = status !== 'PAID' && amountPending > 0;
+
+  const days    = daysFromNow(item.due_date);
+  const isOverdueStatus = status === 'OVERDUE' || status === 'PARTIAL';
+  const dayChip = isOverdueStatus && !isNaN(days) && days < 0
+    ? { label: `${Math.abs(days)}d overdue`, color: COLORS.overdue, bg: '#fff0f0' }
+    : status === 'UPCOMING' && !isNaN(days) && days >= 0 && days <= 30
+    ? { label: days === 0 ? 'Due today' : `Due in ${days}d`, color: '#b45309', bg: '#fffbeb' }
+    : null;
 
   const toggle = useCallback(() => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -48,18 +65,23 @@ export default function EMIRow({ item, onPay }: Props) {
 
   return (
     <View style={[styles.container, { backgroundColor: ROW_TINT[status] ?? COLORS.white }]}>
-      {/* ── Collapsed row ── */}
+      {/* ── Collapsed header ── */}
       <TouchableOpacity
         style={styles.header}
         onPress={toggle}
         activeOpacity={0.8}
-        accessibilityLabel={`EMI ${item.emi_number}, ${formatDate(item.payment_date)}, ${item.status}`}
+        accessibilityLabel={`EMI ${item.emi_no}, due ${formatDate(item.due_date)}, ${item.status}`}
         accessibilityRole="button"
         accessibilityHint={expanded ? 'Tap to collapse' : 'Tap to expand details'}
       >
         <View style={styles.left}>
-          <Text style={styles.emiNum}>EMI #{item.emi_number}</Text>
-          <Text style={styles.date}>{formatDate(item.payment_date)}</Text>
+          <Text style={styles.dueDate}>{formatDate(item.due_date)}</Text>
+          <Text style={styles.emiNum}>EMI #{item.emi_no}</Text>
+          {dayChip && (
+            <View style={[styles.dayChip, { backgroundColor: dayChip.bg }]}>
+              <Text style={[styles.dayChipText, { color: dayChip.color }]}>{dayChip.label}</Text>
+            </View>
+          )}
         </View>
 
         <View style={styles.right}>
@@ -72,33 +94,26 @@ export default function EMIRow({ item, onPay }: Props) {
       {/* ── Expanded detail ── */}
       {expanded && (
         <View style={styles.detail}>
-          <DetailRow label="Principal"     value={formatCurrency(item.principal)} />
-          <DetailRow label="Interest"      value={formatCurrency(item.interest)} />
-          <DetailRow label="Balance After" value={formatCurrency(item.balance_after)} />
-          {Number(item.amount_paid ?? 0) > 0 && (
-            <DetailRow
-              label="Amount Paid"
-              value={formatCurrency(item.amount_paid)}
-              valueColor={COLORS.paid}
-            />
-          )}
-          {(status === 'PARTIAL' || status === 'OVERDUE') && (
-            <DetailRow
-              label="Remaining Due"
-              value={formatCurrency(remainingDue)}
-              valueColor={COLORS.overdue}
-              bold
-            />
-          )}
+          <DetailRow
+            label="Last Payment Date"
+            value={item.last_payment_date ? formatDate(item.last_payment_date) : '—'}
+            valueColor={item.last_payment_date ? COLORS.paid : undefined}
+          />
+          <DetailRow
+            label="Amount Pending"
+            value={formatCurrency(amountPending)}
+            valueColor={amountPending > 0 ? (isOverdueStatus ? COLORS.overdue : COLORS.text) : COLORS.paid}
+            bold={amountPending > 0}
+          />
 
           {canPay && item.emi_code && (
             <TouchableOpacity
               style={styles.payBtn}
-              onPress={() => onPay(item.emi_code!, remainingDue)}
-              accessibilityLabel={`Pay remaining ${formatCurrency(remainingDue)} for EMI ${item.emi_number}`}
+              onPress={() => onPay(item.emi_code!, amountPending)}
+              accessibilityLabel={`Pay EMI ${item.emi_no} via UPI`}
               accessibilityRole="button"
             >
-              <Text style={styles.payBtnText}>Pay ₹{remainingDue.toLocaleString('en-IN')} →</Text>
+              <Text style={styles.payBtnText}>Pay via UPI →</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -110,10 +125,7 @@ export default function EMIRow({ item, onPay }: Props) {
 function DetailRow({
   label, value, valueColor, bold,
 }: {
-  label: string;
-  value: string;
-  valueColor?: string;
-  bold?: boolean;
+  label: string; value: string | null | undefined; valueColor?: string; bold?: boolean;
 }) {
   return (
     <View style={styles.detailRow}>
@@ -121,33 +133,33 @@ function DetailRow({
       <Text style={[
         styles.detailValue,
         valueColor ? { color: valueColor } : null,
-        bold ? { fontWeight: '800' } : null,
+        bold       ? { fontWeight: '800' } : null,
       ]}>
-        {value}
+        {value ?? '—'}
       </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container:  { borderRadius: 10, marginBottom: 0, overflow: 'hidden', borderWidth: 1, borderColor: COLORS.border },
-  header:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 14 },
+  container:   { borderRadius: 10, overflow: 'hidden', borderWidth: 1, borderColor: COLORS.border },
+  header:      { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 14 },
 
-  left:       { flex: 1 },
-  emiNum:     { fontSize: 14, fontWeight: '700', color: COLORS.text },
-  date:       { fontSize: 11, color: COLORS.textMuted, marginTop: 2 },
+  left:        { flex: 1, gap: 3 },
+  dueDate:     { fontSize: 14, fontWeight: '700', color: COLORS.text },
+  emiNum:      { fontSize: 11, color: COLORS.textMuted, fontWeight: '600' },
+  dayChip:     { alignSelf: 'flex-start', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, marginTop: 2 },
+  dayChipText: { fontSize: 10, fontWeight: '700' },
 
-  right:      { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  amount:     { fontSize: 14, fontWeight: '700', color: COLORS.text },
-  chevron:    { fontSize: 10, color: COLORS.textMuted, width: 12, textAlign: 'center' },
+  right:       { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 8 },
+  amount:      { fontSize: 14, fontWeight: '700', color: COLORS.text },
+  chevron:     { fontSize: 10, color: COLORS.textMuted, width: 12, textAlign: 'center' },
 
-  // Detail section
-  detail:     { borderTopWidth: 1, borderTopColor: COLORS.border, padding: 14, gap: 8 },
-  detailRow:  { flexDirection: 'row', justifyContent: 'space-between' },
-  detailLabel:{ fontSize: 12, color: COLORS.textMuted },
-  detailValue:{ fontSize: 12, fontWeight: '600', color: COLORS.text },
+  detail:      { borderTopWidth: 1, borderTopColor: COLORS.border, padding: 14, gap: 8 },
+  detailRow:   { flexDirection: 'row', justifyContent: 'space-between' },
+  detailLabel: { fontSize: 12, color: COLORS.textMuted },
+  detailValue: { fontSize: 12, fontWeight: '600', color: COLORS.text },
 
-  // Pay button inside expanded row
-  payBtn:     { marginTop: 8, backgroundColor: COLORS.primary, borderRadius: 8, padding: 10, alignItems: 'center' },
-  payBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  payBtn:      { marginTop: 8, backgroundColor: COLORS.primary, borderRadius: 8, padding: 10, alignItems: 'center' },
+  payBtnText:  { color: '#fff', fontSize: 13, fontWeight: '700' },
 });

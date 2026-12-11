@@ -10,10 +10,13 @@ import { COLORS } from '../../constants/colors';
 type Props = NativeStackScreenProps<AppStackParamList, 'Receipts'>;
 
 interface Receipt {
-  receipt_date:  string;
+  txn_date?:     string;
+  receipt_date?: string;
   amount:        number;
+  bank_rrn?:     string;
   txn_id?:       string;
   upi_txn_id?:   string;
+  txn_source?:   string;
   source?:       string;
   receipt_no?:   string;
 }
@@ -73,12 +76,14 @@ export default function ReceiptsScreen({ route }: Props) {
       }
       ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
       renderItem={({ item }) => {
-        const txnId = item.txn_id ?? item.upi_txn_id;
+        const txnId = item.bank_rrn ?? item.txn_id ?? item.upi_txn_id;
+        const dateStr = item.txn_date ?? item.receipt_date ?? '';
+        const source  = item.txn_source ?? item.source;
         return (
           <View style={styles.card}>
             <View style={styles.cardLeft}>
-              <Text style={styles.date}>{fmtDate(item.receipt_date)}</Text>
-              {item.source && <Text style={styles.source}>{item.source}</Text>}
+              <Text style={styles.date}>{fmtDate(dateStr)}</Text>
+              {source ? <Text style={styles.source}>{source}</Text> : null}
               {item.receipt_no && (
                 <Text style={styles.receiptNo}>Receipt: {item.receipt_no}</Text>
               )}

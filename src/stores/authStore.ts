@@ -1,9 +1,11 @@
 import { create } from 'zustand';
 import { ACCESS_TOKEN_KEY, REFRESH_TOKEN_KEY, DEVICE_ID_KEY } from '../api/client';
 import { storageGet, storageRemove, storageSet } from '../utils/storage';
+import { logBiometricServer } from '../utils/biometricServerLog';
 
 const USER_KEY = 'spf_user';
-export const REGISTERED_MOBILE_KEY = 'spf_registered_mobile';
+export const REGISTERED_MOBILE_KEY  = 'spf_registered_mobile';
+export const BIOMETRIC_OPTED_IN_KEY = 'spf_biometric_opted_in';
 
 // ─── JWT exp parser (no verification — token came from our trusted API) ─────
 function parseJwtExp(token: string): number | null {
@@ -64,6 +66,14 @@ export interface VerifyLoan {
   emi_amount: number;
   loan_account_no: string;
   application_date: string;
+  customer_code?:    string;
+  customer_name?:    string;
+  emi_start_date?:   string | null;
+  emi_end_date?:     string | null;
+  remaining_emis?:   number;
+  overdue_count?:    number;
+  next_emi_date?:    string | null;
+  loan_type_label?:  string;
 }
 
 interface AuthState {
@@ -77,6 +87,7 @@ interface AuthState {
   sessionIdleMinutes: number;
   customer: CustomerInfo | null;
   verifyLoans: VerifyLoan[];
+  biometricOptedIn: boolean;
 
   login: (
     tokens: { access_token: string; refresh_token: string },
@@ -89,7 +100,24 @@ interface AuthState {
 
   refreshTokens: (newAccessToken: string) => Promise<void>;
 
+  /** Full logout — revokes tokens, clears all local state. */
   logout: () => Promise<void>;
+
+  /**
+   * Soft logout used by idle timer.
+   * Clears the in-memory access token and marks session as unauthenticated,
+   * but keeps the refresh token in AsyncStorage so biometric re-auth can use it.
+   */
+  softLogout: () => Promise<void>;
+
+  /**
+   * Silent login using the stored refresh token (called after biometric passes).
+   * Returns true on success, false if the refresh token is expired/revoked.
+   */
+  biometricLogin: () => Promise<boolean>;
+
+  /** Persist the user's choice to enable/disable biometric login on this device. */
+  setBiometricOptedIn: (val: boolean) => Promise<void>;
 
   loadStoredSession: () => Promise<void>;
 
@@ -107,6 +135,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   sessionIdleMinutes: 10,
   customer:           null,
   verifyLoans:        [],
+  biometricOptedIn:   false,
 
   // ── login ─────────────────────────────────────────────────────────────────
   login: async (tokens, customerName, roleCode, mobile, customer, loans) => {
@@ -141,26 +170,108 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     await storageRemove(ACCESS_TOKEN_KEY);
     await storageRemove(REFRESH_TOKEN_KEY);
     await storageRemove(USER_KEY);
+    // Note: we deliberately keep BIOMETRIC_OPTED_IN_KEY and REGISTERED_MOBILE_KEY
+    // so the next launch can offer biometric re-auth with the mobile pre-filled.
     set({
       accessToken:     null,
       refreshToken:    null,
       customerName:    null,
       roleCode:        null,
+      registeredMobile: null,
       isAuthenticated: false,
     });
   },
 
+  // ── softLogout (idle timer) ───────────────────────────────────────────────
+  softLogout: async () => {
+    // Only clear the access token from storage; keep the refresh token so that
+    // biometric re-auth can exchange it for a new access token without MPIN.
+    await storageRemove(ACCESS_TOKEN_KEY);
+    set({
+      accessToken:     null,
+      isAuthenticated: false,
+    });
+  },
+
+  // ── biometricLogin ────────────────────────────────────────────────────────
+  biometricLogin: async () => {
+    const { refreshToken: storedRefresh, deviceId } = get();
+
+    // Refresh token may still be in AsyncStorage even if cleared from memory
+    const refresh = storedRefresh ?? (await storageGet(REFRESH_TOKEN_KEY));
+    const did     = deviceId      ?? (await storageGet(DEVICE_ID_KEY));
+
+    if (!refresh || !did) {
+      void logBiometricServer(
+        'token_refresh',
+        'FAIL',
+        !refresh ? 'missing_refresh_token' : 'missing_device_id',
+        did,
+      );
+      return false;
+    }
+
+    try {
+      void logBiometricServer('token_refresh', 'START', undefined, did);
+      const { default: axios } = await import('axios');
+      const { API_BASE_URL }   = await import('../constants/apiConfig');
+      const { data } = await axios.post(`${API_BASE_URL}/auth/token/refresh`, {
+        refresh_token: refresh,
+        device_id:     did,
+        flow:          'biometric',
+      });
+
+      const newAccess: string = data.data.access_token;
+      await storageSet(ACCESS_TOKEN_KEY, newAccess);
+
+      set({
+        accessToken:     newAccess,
+        refreshToken:    refresh,
+        isAuthenticated: true,
+      });
+      void logBiometricServer('token_refresh', 'OK', undefined, did);
+      return true;
+    } catch (e) {
+      const status = (e as { response?: { status?: number; data?: { code?: string } } })?.response?.status;
+      const code   = (e as { response?: { data?: { code?: string } } })?.response?.data?.code;
+      void logBiometricServer(
+        'token_refresh',
+        'FAIL',
+        `http=${status ?? 'none'} code=${code ?? 'none'}`,
+        did,
+      );
+      // Refresh token expired / revoked — clear stale tokens
+      await storageRemove(ACCESS_TOKEN_KEY);
+      await storageRemove(REFRESH_TOKEN_KEY);
+      set({ accessToken: null, refreshToken: null });
+      return false;
+    }
+  },
+
+  // ── setBiometricOptedIn ───────────────────────────────────────────────────
+  setBiometricOptedIn: async (val: boolean) => {
+    if (val) {
+      await storageSet(BIOMETRIC_OPTED_IN_KEY, 'true');
+    } else {
+      await storageRemove(BIOMETRIC_OPTED_IN_KEY);
+    }
+    set({ biometricOptedIn: val });
+  },
+
   // ── loadStoredSession ─────────────────────────────────────────────────────
   loadStoredSession: async () => {
-    const [accessToken, refreshToken, userJson, deviceId, registeredMobile] = await Promise.all([
-      storageGet(ACCESS_TOKEN_KEY),
-      storageGet(REFRESH_TOKEN_KEY),
-      storageGet(USER_KEY),
-      getOrCreateDeviceId(),
-      storageGet(REGISTERED_MOBILE_KEY),
-    ]);
+    const [accessToken, refreshToken, userJson, deviceId, registeredMobile, biometricRaw] =
+      await Promise.all([
+        storageGet(ACCESS_TOKEN_KEY),
+        storageGet(REFRESH_TOKEN_KEY),
+        storageGet(USER_KEY),
+        getOrCreateDeviceId(),
+        storageGet(REGISTERED_MOBILE_KEY),
+        storageGet(BIOMETRIC_OPTED_IN_KEY),
+      ]);
 
-    set({ registeredMobile: registeredMobile ?? null, deviceId });
+    const biometricOptedIn = biometricRaw === 'true';
+    set({ registeredMobile: registeredMobile ?? null, deviceId, biometricOptedIn });
 
     if (!accessToken || !refreshToken) return;
 

@@ -1,17 +1,21 @@
 import React, { useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet,
-  ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Linking,
+  ActivityIndicator, Alert,
 } from 'react-native';
-import Constants from 'expo-constants';
+import AuthKeyboardScreen from '../../components/AuthKeyboardScreen';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { AuthStackParamList } from '../../navigation/AuthStack';
-import { register } from '../../api/authApi';
+import { register, loginWithMpin } from '../../api/authApi';
 import MPINInput from '../../components/MPINInput';
+import BrandHeader from '../../components/BrandHeader';
 import { COLORS } from '../../constants/colors';
 import Toast from 'react-native-toast-message';
 import { storageSet } from '../../utils/storage';
-import { REGISTERED_MOBILE_KEY } from '../../stores/authStore';
+import { REGISTERED_MOBILE_KEY, useAuthStore } from '../../stores/authStore';
+import { logApiError } from '../../utils/apiError';
+import { extractErrorCode, resolveAuthErrorMessage } from '../../utils/errorMessage';
+import { unwrapApiData } from '../../utils/authResponse';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'SetMPIN'>;
 
@@ -43,7 +47,8 @@ const STRENGTH_COLOR: Record<Strength, string> = {
 };
 
 export default function SetMPINScreen({ route, navigation }: Props) {
-  const { mobile, otp_token } = route.params;
+  const { mobile, otp_token, customer, loans } = route.params;
+  const { login, deviceId } = useAuthStore();
   const [mpin, setMpin]     = useState('');
   const [mpin2, setMpin2]   = useState('');
   const [agreed, setAgreed] = useState(false);
@@ -51,9 +56,6 @@ export default function SetMPINScreen({ route, navigation }: Props) {
   const [mpin2Err, setMpin2Err] = useState('');
   const [agreeErr, setAgreeErr] = useState('');
   const [loading, setLoading]   = useState(false);
-
-  const privacyUrl: string =
-    (Constants.expoConfig?.extra as any)?.privacyPolicyUrl ?? '';
 
   const strength = mpinStrength(mpin);
 
@@ -75,30 +77,63 @@ export default function SetMPINScreen({ route, navigation }: Props) {
   const handleRegister = async () => {
     if (!validate()) return;
     setLoading(true);
+    const mpinValue = mpin;
     try {
-      await register({ otp_token, mpin, mpin_confirm: mpin2 });
+      const registerRes = await register({ otp_token, mpin: mpinValue, mpin_confirm: mpin2 });
+      const registerData = unwrapApiData<{ reactivated?: boolean }>(registerRes);
       await storageSet(REGISTERED_MOBILE_KEY, mobile);
-      Toast.show({ type: 'success', text1: 'Account created! Please log in.' });
-      navigation.replace('MPINLogin', { mobile });
-    } catch (e: any) {
-      Toast.show({ type: 'error', text1: e?.response?.data?.message ?? 'Registration failed' });
+
+      const id = deviceId ?? 'unknown';
+      const res = await loginWithMpin(mobile, mpinValue, id);
+      const { access_token, refresh_token, customer_name, role_code } = res.data.data;
+
+      await login(
+        { access_token, refresh_token },
+        customer_name ?? '',
+        role_code ?? 'CUSTOMER',
+        mobile,
+        customer,
+        loans,
+      );
+
+      Toast.show({
+        type: 'success',
+        text1: registerData.reactivated ? 'Account restored!' : 'Account created!',
+      });
+    } catch (e: unknown) {
+      logApiError(e, 'auth/register');
+      const code = extractErrorCode(e);
+      const msg  = resolveAuthErrorMessage(e, 'Registration failed');
+
+      if (code === 'ALREADY_REGISTERED') {
+        Alert.alert(
+          'Account Already Exists',
+          'This mobile number already has an active account. Please log in with your MPIN or use Forgot MPIN to reset it.',
+          [{ text: 'Go to Login', onPress: () => navigation.replace('MPINLogin', { mobile }) }],
+        );
+        return;
+      }
+
+      if (code === 'UNAUTHORIZED' || code === 'TOKEN_EXPIRED') {
+        Alert.alert(
+          'Session Expired',
+          'Your OTP session has expired. Please request a new OTP.',
+          [{ text: 'OK', onPress: () => navigation.replace('OTPEntry', { mobile }) }],
+        );
+        return;
+      }
+
+      Toast.show({ type: 'error', text1: msg });
     } finally {
-      setMpin('');  // Clear MPIN from memory immediately after API call
+      setMpin('');
       setMpin2('');
       setLoading(false);
     }
   };
 
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1 }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView
-        contentContainerStyle={styles.container}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={styles.brand} accessibilityRole="header">SPF Finance</Text>
+    <AuthKeyboardScreen>
+        <BrandHeader />
         <Text style={styles.title}>Set Your MPIN</Text>
         <Text style={styles.subtitle}>
           This 4-digit PIN will be used every time you log in.
@@ -145,7 +180,7 @@ export default function SetMPINScreen({ route, navigation }: Props) {
             I have read and accept the{' '}
             <Text
               style={styles.link}
-              onPress={() => Linking.openURL(privacyUrl)}
+              onPress={() => navigation.navigate('LegalContent', { contentKey: 'privacy' })}
               accessibilityLabel="Privacy Policy link"
               accessibilityRole="link"
             >
@@ -168,14 +203,11 @@ export default function SetMPINScreen({ route, navigation }: Props) {
             ? <ActivityIndicator color={COLORS.white} />
             : <Text style={styles.btnText}>Create Account</Text>}
         </TouchableOpacity>
-      </ScrollView>
-    </KeyboardAvoidingView>
+    </AuthKeyboardScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container:      { flexGrow: 1, backgroundColor: COLORS.background, padding: 28, justifyContent: 'center' },
-  brand:          { fontSize: 26, fontWeight: '800', color: COLORS.primary, textAlign: 'center', marginBottom: 2 },
   title:          { fontSize: 20, fontWeight: '700', color: COLORS.text, textAlign: 'center', marginBottom: 4 },
   subtitle:       { fontSize: 13, color: COLORS.textMuted, textAlign: 'center', marginBottom: 28, lineHeight: 20 },
   label:          { fontSize: 13, fontWeight: '600', color: COLORS.text, marginBottom: 6 },

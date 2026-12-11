@@ -5,6 +5,7 @@ import { COLORS } from '../constants/colors';
 interface Props {
   value:       string;
   onChange:    (raw: string) => void;
+  minAmount?:  number;
   maxAmount?:  number;
   disabled?:   boolean;
   hint?:       string;
@@ -21,12 +22,14 @@ function strip(val: string): string {
   return val.replace(/[₹,\s]/g, '');
 }
 
-export default function AmountInput({ value, onChange, maxAmount, disabled = false, hint, label }: Props) {
+export default function AmountInput({
+  value, onChange, minAmount = 1, maxAmount, disabled = false, hint, label,
+}: Props) {
   const [focused, setFocused] = useState(false);
 
   const numVal   = parseFloat(value);
-  const tooLow   = !isNaN(numVal) && numVal < 1;
-  const tooHigh  = !isNaN(numVal) && maxAmount !== undefined && numVal > maxAmount;
+  const tooLow   = !isNaN(numVal) && numVal < minAmount;
+  const tooHigh  = !isNaN(numVal) && maxAmount !== undefined && maxAmount > 0 && numVal > maxAmount;
   const isError  = (tooLow || tooHigh) && !focused && !disabled;
 
   const handleChange = (text: string) => {
@@ -76,8 +79,8 @@ export default function AmountInput({ value, onChange, maxAmount, disabled = fal
       {isError && (
         <Text style={styles.errorText}>
           {tooLow
-            ? 'Minimum amount is ₹1'
-            : `Amount cannot exceed outstanding ₹${maxAmount?.toLocaleString('en-IN')}`
+            ? `Minimum amount is ₹${minAmount.toLocaleString('en-IN')}`
+            : `Amount cannot exceed ₹${maxAmount?.toLocaleString('en-IN')}`
           }
         </Text>
       )}

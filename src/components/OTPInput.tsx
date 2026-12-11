@@ -1,14 +1,19 @@
-import React, { useRef, useState, useCallback } from 'react';
+import React, { useRef, useEffect, useCallback, useImperativeHandle } from 'react';
 import {
-  View, TextInput, StyleSheet, NativeSyntheticEvent,
-  TextInputKeyPressEventData, StyleProp, ViewStyle,
+  View, Text, TextInput, Pressable, StyleSheet, StyleProp, ViewStyle, Platform,
 } from 'react-native';
 import { COLORS } from '../constants/colors';
+
+export interface OTPInputHandle {
+  focus: () => void;
+}
 
 interface Props {
   length?: number;
   value: string;
   onChange: (otp: string) => void;
+  /** Called when all digits are entered (manual, paste, or SMS autofill). */
+  onComplete?: (otp: string) => void;
   /** true on OTP screens (allow SMS autofill); false on MPIN screens */
   allowAutofill?: boolean;
   autoFocus?: boolean;
@@ -16,72 +21,89 @@ interface Props {
 }
 
 /**
- * N individual boxes (default 6).
- * – Auto-advances focus on digit entry.
- * – Backspaces to prior box when current box is empty.
- * – secureTextEntry always on.
+ * OTP boxes with a single hidden input for reliable SMS autofill (iOS oneTimeCode / Android sms-otp).
  */
-const OTPInput = React.forwardRef<View, Props>(({
+const OTPInput = React.forwardRef<OTPInputHandle, Props>(({
   length = 6,
   value,
   onChange,
+  onComplete,
   allowAutofill = true,
   autoFocus = true,
   style,
-}, _ref) => {
-  const inputs = useRef<(TextInput | null)[]>([]);
-  const digits  = Array.from({ length }, (_, i) => value[i] ?? '');
+}, ref) => {
+  const inputRef = useRef<TextInput>(null);
 
-  const focus = useCallback((i: number) => {
-    inputs.current[Math.max(0, Math.min(i, length - 1))]?.focus();
-  }, [length]);
-
-  const handleChange = useCallback((text: string, index: number) => {
-    // Accept only single digit
-    const digit = text.replace(/\D/g, '').slice(-1);
-    const arr   = Array.from({ length }, (_, i) => value[i] ?? '');
-    arr[index]  = digit;
-    const next  = arr.join('');
-    onChange(next);
-    if (digit && index < length - 1) focus(index + 1);
-  }, [value, length, onChange, focus]);
-
-  const handleKeyPress = useCallback((
-    e: NativeSyntheticEvent<TextInputKeyPressEventData>,
-    index: number
-  ) => {
-    if (e.nativeEvent.key === 'Backspace' && !digits[index] && index > 0) {
-      // Clear previous box and move focus back
-      const arr  = Array.from({ length }, (_, i) => value[i] ?? '');
-      arr[index - 1] = '';
-      onChange(arr.join(''));
-      focus(index - 1);
+  const focusInput = useCallback(() => {
+    inputRef.current?.focus();
+    if (Platform.OS === 'android') {
+      setTimeout(() => inputRef.current?.focus(), 80);
     }
-  }, [digits, value, length, onChange, focus]);
+  }, []);
+
+  useImperativeHandle(ref, () => ({ focus: focusInput }), [focusInput]);
+
+  useEffect(() => {
+    if (autoFocus) {
+      const t = setTimeout(focusInput, 150);
+      return () => clearTimeout(t);
+    }
+  }, [autoFocus, focusInput]);
+
+  const handleChange = useCallback((text: string) => {
+    const digits = text.replace(/\D/g, '').slice(0, length);
+    onChange(digits);
+    if (digits.length === length) {
+      onComplete?.(digits);
+    }
+  }, [length, onChange, onComplete]);
+
+  const digits = Array.from({ length }, (_, i) => value[i] ?? '');
+  const activeIndex = Math.min(value.length, length - 1);
 
   return (
-    <View style={[styles.row, style]} accessibilityLabel="OTP input">
-      {digits.map((digit, i) => (
-        <TextInput
-          key={i}
-          ref={(el) => { inputs.current[i] = el; }}
-          style={[styles.box, digit ? styles.boxFilled : null]}
-          value={digit}
-          onChangeText={(t) => handleChange(t, i)}
-          onKeyPress={(e) => handleKeyPress(e, i)}
-          keyboardType="number-pad"
-          maxLength={1}
-          secureTextEntry
-          autoFocus={autoFocus && i === 0}
-          selectTextOnFocus
-          // Play Store: allow SMS autofill on OTP screens, block on MPIN screens
-          importantForAutofill={allowAutofill ? 'yes' : 'no'}
-          textContentType={allowAutofill ? 'oneTimeCode' : 'none'}
-          accessibilityLabel={`OTP digit ${i + 1}`}
-          caretHidden
-        />
-      ))}
-    </View>
+    <Pressable
+      onPress={focusInput}
+      style={[styles.wrapper, style]}
+      accessibilityLabel="OTP input"
+      accessibilityRole="button"
+      accessibilityHint="Tap to enter OTP or use SMS autofill"
+    >
+      <View style={styles.row} pointerEvents="none">
+        {digits.map((digit, i) => (
+          <View
+            key={i}
+            style={[
+              styles.box,
+              digit ? styles.boxFilled : null,
+              i === activeIndex && value.length < length ? styles.boxActive : null,
+            ]}
+          >
+            <Text style={styles.digit}>{digit}</Text>
+          </View>
+        ))}
+      </View>
+
+      <TextInput
+        ref={inputRef}
+        value={value}
+        onChangeText={handleChange}
+        onPressIn={focusInput}
+        keyboardType="number-pad"
+        inputMode="numeric"
+        maxLength={length}
+        caretHidden
+        showSoftInputOnFocus
+        blurOnSubmit={false}
+        style={styles.overlayInput}
+        importantForAutofill={allowAutofill ? 'yes' : 'no'}
+        textContentType={allowAutofill ? 'oneTimeCode' : 'none'}
+        autoComplete={allowAutofill ? 'sms-otp' : 'off'}
+        autoCorrect={false}
+        spellCheck={false}
+        accessibilityLabel="OTP entry field"
+      />
+    </Pressable>
   );
 });
 
@@ -89,18 +111,26 @@ OTPInput.displayName = 'OTPInput';
 export default OTPInput;
 
 const styles = StyleSheet.create({
-  row:      { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
-  box:      {
+  wrapper: { width: '100%' },
+  row:     { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
+  box: {
     flex: 1,
     height: 52,
     borderWidth: 1.5,
     borderColor: COLORS.border,
     borderRadius: 10,
-    textAlign: 'center',
-    fontSize: 20,
-    fontWeight: '700',
-    color: COLORS.text,
     backgroundColor: COLORS.white,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   boxFilled: { borderColor: COLORS.primary, backgroundColor: '#eef4ff' },
+  boxActive: { borderColor: COLORS.primary },
+  digit:     { fontSize: 20, fontWeight: '700', color: COLORS.text },
+  overlayInput: {
+    ...StyleSheet.absoluteFillObject,
+    opacity: 0.02,
+    fontSize: 16,
+    color: 'transparent',
+    textAlign: 'center',
+  },
 });

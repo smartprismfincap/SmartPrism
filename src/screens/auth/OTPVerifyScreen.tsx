@@ -1,28 +1,41 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet,
-  ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView,
+  ActivityIndicator, Alert,
 } from 'react-native';
+import AuthKeyboardScreen from '../../components/AuthKeyboardScreen';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import Toast from 'react-native-toast-message';
 import { AuthStackParamList } from '../../navigation/AuthStack';
-import { verifyOtp, sendOtp } from '../../api/authApi';
+import { verifyOtpForSetup, sendOtp } from '../../api/authApi';
 import OTPInput from '../../components/OTPInput';
 import DevOtpBanner from '../../components/DevOtpBanner';
+import BrandHeader from '../../components/BrandHeader';
 import { COLORS } from '../../constants/colors';
-import { useAuthStore } from '../../stores/authStore';
 import { extractDevOtp } from '../../utils/devOtp';
+import { extractErrorMessage, extractErrorCode, resolveAuthErrorMessage } from '../../utils/errorMessage';
 import { logApiError } from '../../utils/apiError';
+import {
+  resolvePostOtpRoute,
+  unwrapApiData,
+  VerifyOtpData,
+  SendOtpData,
+} from '../../utils/authResponse';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'OTPVerify'>;
 
 export default function OTPVerifyScreen({ route, navigation }: Props) {
-  const { mobile } = route.params;
-  const login = useAuthStore((s) => s.login);
+  const {
+    mobile,
+    nextStep: expectedNextStep = 'set_mpin',
+    registrationIntent = true,
+  } = route.params;
   const [devOtp, setDevOtp] = useState(route.params.devOtp ?? '');
   const [otp, setOtp] = useState('');
   const [otpError, setOtpError] = useState('');
   const [loading, setLoading] = useState(false);
   const [resendSecs, setResendSecs] = useState(30);
+  const verifyingRef = useRef(false);
 
   useEffect(() => {
     if (resendSecs <= 0) return;
@@ -30,60 +43,130 @@ export default function OTPVerifyScreen({ route, navigation }: Props) {
     return () => clearTimeout(id);
   }, [resendSecs]);
 
-  const handleVerify = async () => {
-    if (otp.length !== 6) {
-      setOtpError('Enter the 6-digit OTP');
+  const showVerifyError = (message: string, code?: string | null) => {
+    setOtpError(message);
+    Toast.show({
+      type: 'error',
+      text1: 'OTP verification failed',
+      text2: code ? `${message} (${code})` : message,
+    });
+  };
+
+  const navigateAfterVerify = (data: VerifyOtpData) => {
+    const routeDecision = resolvePostOtpRoute(data, {
+      registrationIntent,
+      expectedNextStep,
+    });
+
+    if (routeDecision.screen === 'SetMPIN') {
+      const firstLoan = routeDecision.data.loans?.[0];
+      navigation.replace('SetMPIN', {
+        mobile,
+        otp_token: routeDecision.data.otp_token!,
+        applicationCode: firstLoan?.application_code,
+        customer: routeDecision.data.customer as any,
+        loans: routeDecision.data.loans as any,
+      });
       return;
     }
-    setOtpError('');
-    setLoading(true);
-    try {
-      const res = await verifyOtp(mobile, otp);
-      const data = res.data.data;
 
-      if (data?.access_token && data?.refresh_token) {
-        await login(
-          { access_token: data.access_token, refresh_token: data.refresh_token },
-          data.customer_name ?? '',
-          data.role_code ?? 'CUSTOMER',
-          mobile,
-          data.customer ?? undefined,
-          data.loans ?? undefined
+    if (routeDecision.screen === 'MPINLogin') {
+      Alert.alert(
+        'Account Already Registered',
+        'This mobile number already has an active app account. Please log in with your MPIN.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Enter MPIN', onPress: () => navigation.replace('MPINLogin', { mobile }) },
+        ],
+      );
+      return;
+    }
+
+    showVerifyError(routeDecision.message, routeDecision.code);
+  };
+
+  const verifyWithCode = async (code: string) => {
+    if (verifyingRef.current) return;
+
+    const trimmedOtp = code.replace(/\D/g, '');
+    if (trimmedOtp.length !== 6) {
+      const msg = 'Enter the 6-digit OTP';
+      setOtpError(msg);
+      Toast.show({ type: 'error', text1: msg });
+      return;
+    }
+
+    setOtp(trimmedOtp);
+    setOtpError('');
+    verifyingRef.current = true;
+    setLoading(true);
+
+    try {
+      const res = await verifyOtpForSetup(mobile, trimmedOtp);
+      const data = unwrapApiData<VerifyOtpData>(res);
+      navigateAfterVerify(data);
+    } catch (e: any) {
+      const code = extractErrorCode(e);
+
+      if (code === 'ALREADY_REGISTERED') {
+        Alert.alert(
+          'Account Already Registered',
+          resolveAuthErrorMessage(e, 'Please log in with your MPIN.'),
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Enter MPIN', onPress: () => navigation.replace('MPINLogin', { mobile }) },
+          ],
         );
         return;
       }
 
-      // Legacy register flow (when full API is restored)
-      if (data?.is_registered) {
-        navigation.replace('MPINLogin', { mobile });
-      } else if (data?.otp_token) {
-        navigation.replace('SetMPIN', { mobile, otp_token: data.otp_token });
+      logApiError(e, 'auth/verifyOtpForSetup');
+      const msg = extractErrorMessage(e, 'Invalid or expired OTP');
+
+      if (code === 'OTP_NOT_FOUND' || code === 'INVALID_OTP') {
+        showVerifyError(
+          msg.includes('pending OTP') ? msg : 'OTP expired or already used. Please tap Resend OTP.',
+          code,
+        );
+      } else if (code === 'CUSTOMER_NOT_FOUND') {
+        showVerifyError(msg, code);
+      } else {
+        showVerifyError(msg, code);
       }
+    } finally {
+      verifyingRef.current = false;
+      setLoading(false);
+    }
+  };
+
+  const handleVerify = () => verifyWithCode(otp);
+
+  const handleResend = async () => {
+    if (loading) return;
+    setOtpError('');
+    setLoading(true);
+    try {
+      const res = await sendOtp(mobile);
+      const payload = unwrapApiData<SendOtpData>(res);
+      setDevOtp(extractDevOtp(res) ?? payload.dev_otp ?? '');
+      navigation.setParams({
+        nextStep: payload.next_step ?? 'set_mpin',
+        registrationIntent: true,
+      });
+      setOtp('');
+      setResendSecs(30);
+      Toast.show({ type: 'success', text1: 'OTP sent', text2: 'Check SMS for the new code.' });
     } catch (e: any) {
-      logApiError(e, 'auth/verifyOtp');
-      setOtpError(e?.response?.data?.message ?? e?.message ?? 'Invalid or expired OTP');
+      logApiError(e, 'auth/resendOtp');
+      showVerifyError(extractErrorMessage(e, 'Failed to resend OTP'), extractErrorCode(e));
     } finally {
       setLoading(false);
     }
   };
 
-  const handleResend = async () => {
-    try {
-      const res = await sendOtp(mobile);
-      setDevOtp(extractDevOtp(res) ?? '');
-      setOtp('');
-      setResendSecs(30);
-      console.log('[auth/resendOtp] OTP regenerated');
-    } catch (e: any) {
-      logApiError(e, 'auth/resendOtp');
-      setOtpError(e?.response?.data?.message ?? e?.message ?? 'Failed to resend OTP');
-    }
-  };
-
   return (
-    <KeyboardAvoidingView style={styles.wrapper} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <Text style={styles.brand} accessibilityRole="header">SPF Finance</Text>
+    <AuthKeyboardScreen>
+        <BrandHeader />
         <Text style={styles.title}>Verify OTP</Text>
         <Text style={styles.subtitle}>
           OTP for <Text style={styles.mobile}>XXXXXX{mobile.slice(-4)}</Text>
@@ -92,14 +175,22 @@ export default function OTPVerifyScreen({ route, navigation }: Props) {
         <DevOtpBanner otp={devOtp} onUse={() => setOtp(devOtp)} />
 
         <Text style={styles.label}>Enter 6-digit OTP</Text>
-        <OTPInput value={otp} onChange={setOtp} allowAutofill autoFocus style={styles.otpRow} />
+        <Text style={styles.autofillHint}>OTP will be read automatically from your SMS when available.</Text>
+        <OTPInput
+          value={otp}
+          onChange={(v) => { setOtp(v); setOtpError(''); }}
+          onComplete={verifyWithCode}
+          allowAutofill
+          autoFocus
+          style={styles.otpRow}
+        />
         {otpError ? <Text style={styles.fieldError}>{otpError}</Text> : null}
 
         <View style={styles.resendRow}>
           {resendSecs > 0 ? (
             <Text style={styles.resendTimer}>Resend OTP in {resendSecs}s</Text>
           ) : (
-            <TouchableOpacity onPress={handleResend} accessibilityLabel="Resend OTP" accessibilityRole="button">
+            <TouchableOpacity onPress={handleResend} disabled={loading} accessibilityLabel="Resend OTP" accessibilityRole="button">
               <Text style={styles.resendLink}>Resend OTP</Text>
             </TouchableOpacity>
           )}
@@ -118,19 +209,16 @@ export default function OTPVerifyScreen({ route, navigation }: Props) {
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn} accessibilityRole="button">
           <Text style={styles.backText}>← Change mobile number</Text>
         </TouchableOpacity>
-      </ScrollView>
-    </KeyboardAvoidingView>
+    </AuthKeyboardScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  wrapper:      { flex: 1, backgroundColor: COLORS.background },
-  container:    { flexGrow: 1, justifyContent: 'center', padding: 28 },
-  brand:        { fontSize: 26, fontWeight: '800', color: COLORS.primary, textAlign: 'center', marginBottom: 2 },
-  title:        { fontSize: 20, fontWeight: '700', color: COLORS.text, textAlign: 'center', marginBottom: 4 },
+  title:        { fontSize: 20, fontWeight: '700', color: COLORS.text, textAlign: 'center', marginBottom: 4, marginTop: 8 },
   subtitle:     { fontSize: 13, color: COLORS.textMuted, textAlign: 'center', marginBottom: 28 },
   mobile:       { fontWeight: '700', color: COLORS.text },
-  label:        { fontSize: 13, fontWeight: '600', color: COLORS.text, marginBottom: 10 },
+  label:        { fontSize: 13, fontWeight: '600', color: COLORS.text, marginBottom: 4 },
+  autofillHint: { fontSize: 11, color: COLORS.textMuted, marginBottom: 10, lineHeight: 16 },
   otpRow:       { marginBottom: 4 },
   fieldError:   { color: COLORS.danger, fontSize: 12, marginTop: 4 },
   resendRow:    { alignItems: 'flex-end', marginTop: 8 },

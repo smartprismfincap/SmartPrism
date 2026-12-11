@@ -60,7 +60,7 @@ export default function OTPScreen({ navigation }: Props) {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <Text style={styles.title}>SPF Finance</Text>
+      <Text style={styles.title}>Smart Prism</Text>
       <Text style={styles.subtitle}>Customer Portal</Text>
 
       {step === 'mobile' ? (

@@ -1,23 +1,39 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useEffect } from 'react';
 import {
-  View, Text, FlatList, TouchableOpacity, StyleSheet,
+  View, Text, Image, FlatList, TouchableOpacity, StyleSheet,
   RefreshControl, ActivityIndicator,
 } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
+import { Ionicons, FontAwesome5 } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { AppStackParamList } from '../../navigation/AppStack';
 import { getLoans } from '../../api/loanApi';
 import { useAuthStore, VerifyLoan } from '../../stores/authStore';
-import { formatCurrency } from '../../utils/formatCurrency';
+import { useConfigStore } from '../../stores/configStore';
+import { formatEmiCurrency } from '../../utils/formatCurrency';
 import { loanTypeLabel } from '../../utils/loanTypeLabel';
+import { APP_BRAND_NAME, LOGO } from '../../constants/branding';
 import { COLORS } from '../../constants/colors';
+import { buildLoanNotifications } from '../../utils/loanNotifications';
+import { logScreen, logAction } from '../../utils/logger';
 
 type Props = NativeStackScreenProps<AppStackParamList, 'Dashboard'>;
 
-export default function DashboardScreen({ navigation }: Props) {
-  const { customerName, customer, verifyLoans } = useAuthStore();
+const HEADER_LOGO_SIZE = 40;
 
-  // Try fetching full loans from /loans API; fall back to verifyLoans on error
+function fmtDate(dateStr: string | null | undefined): string {
+  if (!dateStr) return '—';
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+export default function DashboardScreen({ navigation }: Props) {
+  const { customer, verifyLoans } = useAuthStore();
+  const appBrandName = useConfigStore((s) => s.appBrandName) || APP_BRAND_NAME;
+
+  useEffect(() => { logScreen('DashboardScreen'); }, []);
+
   const { data, isLoading, refetch, isRefetching, isError } = useQuery({
     queryKey: ['loans'],
     queryFn: () => getLoans().then((r) => r.data.data),
@@ -26,13 +42,16 @@ export default function DashboardScreen({ navigation }: Props) {
 
   const apiLoans = data?.loans ?? [];
 
-  // Use API loans if available; otherwise fall back to verify-time snapshot
   const loans: VerifyLoan[] = useMemo(() => {
     if (apiLoans.length > 0) return apiLoans;
     return verifyLoans;
   }, [apiLoans, verifyLoans]);
 
-  // ── Customer info card ───────────────────────────────────────────────────
+  const notificationCount = useMemo(
+    () => buildLoanNotifications(loans).length,
+    [loans],
+  );
+
   const CustomerCard = customer ? (
     <View style={styles.customerCard}>
       <Text style={styles.customerName}>{customer.name}</Text>
@@ -44,43 +63,53 @@ export default function DashboardScreen({ navigation }: Props) {
     </View>
   ) : null;
 
-  // ── Header ───────────────────────────────────────────────────────────────
   const ListHeader = (
     <>
       <View style={styles.header}>
-        <View>
-          <Text style={styles.welcomeLabel}>Welcome back,</Text>
-          <Text style={styles.welcomeName} numberOfLines={1}>
-            {customerName || 'Customer'}
-          </Text>
+        <View style={styles.brandRow}>
+          <View style={styles.logoCircle}>
+            <Image
+              source={LOGO}
+              style={styles.headerLogo}
+              resizeMode="contain"
+              accessibilityLabel={`${appBrandName} logo`}
+            />
+          </View>
+          <Text style={styles.brandName} numberOfLines={2}>{appBrandName}</Text>
         </View>
-        <TouchableOpacity
-          onPress={() => navigation.push('Settings')}
-          style={styles.settingsBtn}
-          accessibilityLabel="Settings"
-          accessibilityRole="button"
-        >
-          <Text style={styles.settingsIcon}>⚙️</Text>
-        </TouchableOpacity>
+        <View style={styles.headerActions}>
+          <TouchableOpacity
+            onPress={() => { logAction('OPEN_NOTIFICATIONS'); navigation.push('Notifications'); }}
+            style={styles.headerIconBtn}
+            accessibilityLabel={`Notifications${notificationCount > 0 ? `, ${notificationCount} alerts` : ''}`}
+            accessibilityRole="button"
+          >
+            <Ionicons name="notifications-outline" size={26} color={COLORS.white} />
+            {notificationCount > 0 && (
+              <View style={styles.notifBadge}>
+                <Text style={styles.notifBadgeText}>
+                  {notificationCount > 9 ? '9+' : notificationCount}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => { logAction('OPEN_SETTINGS'); navigation.push('Settings'); }}
+            style={styles.headerIconBtn}
+            accessibilityLabel="Account and support"
+            accessibilityRole="button"
+          >
+            <Ionicons name="menu" size={28} color={COLORS.white} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {CustomerCard}
 
-      <View style={styles.tilesRow}>
-        <View style={styles.tile}>
-          <Text style={styles.tileValue}>{loans.length}</Text>
-          <Text style={styles.tileLabel}>Active Loans</Text>
-        </View>
-        <View style={styles.tile}>
-          <Text style={styles.tileValue}>
-            {formatCurrency(loans.reduce((s, l) => s + (l.sanction_amount || 0), 0))}
-          </Text>
-          <Text style={styles.tileLabel}>Total Sanctioned</Text>
-        </View>
-      </View>
-
       {isError && verifyLoans.length > 0 && (
-        <Text style={styles.fallbackNote}>Showing data from login. Pull to refresh.</Text>
+        <View style={styles.fallbackBanner}>
+          <Text style={styles.fallbackNote}>⚠  Could not refresh — showing last known data. Pull down to retry.</Text>
+        </View>
       )}
 
       <Text style={styles.sectionTitle}>Your Loans</Text>
@@ -106,7 +135,7 @@ export default function DashboardScreen({ navigation }: Props) {
           <Text style={styles.emptyIcon}>📋</Text>
           <Text style={styles.emptyText}>No active loans found.</Text>
           <Text style={styles.emptyHint}>
-            If you have a loan with SPF Finance, it will appear here.
+            If you have an active loan, it will appear here.
           </Text>
         </View>
       }
@@ -118,39 +147,85 @@ export default function DashboardScreen({ navigation }: Props) {
           tintColor={COLORS.primary}
         />
       }
-      renderItem={({ item }) => <LoanRow loan={item} />}
+      renderItem={({ item }) => (
+        <LoanRow
+          loan={item}
+          onPress={() => {
+            logAction('OPEN_LOAN_DETAIL', { applicationCode: item.application_code });
+            navigation.push('LoanDetail', { applicationCode: item.application_code });
+          }}
+        />
+      )}
       ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
     />
   );
 }
 
-// ── Loan card (works with VerifyLoan shape) ──────────────────────────────────
-function LoanRow({ loan }: { loan: VerifyLoan }) {
+function LoanRow({ loan, onPress }: { loan: VerifyLoan; onPress: () => void }) {
+  const accountNo = loan.loan_account_no || loan.loan_no || loan.application_code;
+  const productLabel = loan.loan_type_label ?? loanTypeLabel(loan.loan_type);
+  const tenureMonths = Number(loan.loan_term ?? 0);
+
   return (
-    <View style={styles.loanCard}>
-      <View style={styles.loanHeader}>
-        <Text style={styles.loanType}>{loanTypeLabel(loan.loan_type)}</Text>
-        <Text style={styles.loanNo}>{loan.loan_account_no || loan.loan_no || loan.application_code}</Text>
+    <TouchableOpacity
+      style={styles.loanCard}
+      onPress={onPress}
+      activeOpacity={0.85}
+      accessibilityLabel={`Loan ${accountNo}${loan.customer_name ? `, ${loan.customer_name}` : ''}`}
+      accessibilityRole="button"
+      accessibilityHint="Tap to view loan details"
+    >
+      <View style={styles.loanHeaderRow}>
+        <View style={styles.loanHeaderLeft}>
+          <View style={styles.loanNoRow}>
+            <Ionicons name="document-text-outline" size={16} color={COLORS.primary} />
+            <Text style={styles.loanNo}>{accountNo}</Text>
+          </View>
+          <View style={styles.loanTypeRow}>
+            <FontAwesome5 name="coins" size={13} color={COLORS.textMuted} solid />
+            <Text style={styles.loanType}>{productLabel}</Text>
+          </View>
+        </View>
+
+        {loan.customer_name ? (
+          <View style={styles.loanHeaderRight}>
+            <View style={styles.customerNameRow}>
+              <Ionicons name="person-outline" size={14} color={COLORS.textMuted} />
+              <Text style={styles.loanCustomerName} numberOfLines={3}>{loan.customer_name}</Text>
+            </View>
+          </View>
+        ) : null}
       </View>
+
+      <View style={styles.loanDivider} />
 
       <View style={styles.loanGrid}>
-        <LoanField label="Sanctioned" value={formatCurrency(loan.sanction_amount)} />
-        <LoanField label="EMI" value={formatCurrency(loan.emi_amount)} />
-        <LoanField label="Interest" value={`${loan.interest_rate}%`} />
-        <LoanField label="Tenure" value={`${loan.loan_term} months`} />
+        <LoanField icon="wallet-outline"        label="EMI"             value={formatEmiCurrency(loan.emi_amount)} />
+        <LoanField icon="time-outline"          label="Tenure"          value={tenureMonths ? `${tenureMonths} months` : '—'} />
+        <LoanField icon="calendar-outline"      label="EMI Start Date"  value={fmtDate(loan.emi_start_date)} />
+        <LoanField
+          icon="layers-outline"
+          label="Remaining EMIs"
+          value={loan.remaining_emis != null ? String(loan.remaining_emis) : '—'}
+        />
       </View>
-
-      {loan.application_date ? (
-        <Text style={styles.loanDate}>Applied: {loan.application_date}</Text>
-      ) : null}
-    </View>
+    </TouchableOpacity>
   );
 }
 
-function LoanField({ label, value }: { label: string; value: string }) {
+function LoanField({
+  icon, label, value,
+}: {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  value: string;
+}) {
   return (
     <View style={styles.loanFieldCell}>
-      <Text style={styles.loanFieldLabel}>{label}</Text>
+      <View style={styles.loanFieldLabelRow}>
+        <Ionicons name={icon} size={14} color={COLORS.primary} />
+        <Text style={styles.loanFieldLabel}>{label}</Text>
+      </View>
       <Text style={styles.loanFieldValue}>{value}</Text>
     </View>
   );
@@ -160,34 +235,82 @@ const styles = StyleSheet.create({
   list:          { paddingBottom: 32 },
   centered:      { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.background },
 
-  header:        { backgroundColor: COLORS.primary, padding: 20, paddingTop: 48, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  welcomeLabel:  { color: 'rgba(255,255,255,0.75)', fontSize: 13 },
-  welcomeName:   { color: COLORS.white, fontSize: 20, fontWeight: '800', maxWidth: 240 },
-  settingsBtn:   { padding: 4 },
-  settingsIcon:  { fontSize: 24 },
+  header:        {
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 20,
+    paddingTop: 48,
+    paddingBottom: 20,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  brandRow:      { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingRight: 12 },
+  logoCircle:    {
+    width: HEADER_LOGO_SIZE,
+    height: HEADER_LOGO_SIZE,
+    borderRadius: HEADER_LOGO_SIZE / 2,
+    backgroundColor: COLORS.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  headerLogo:    { width: 30, height: 30 },
+  brandName:     { flex: 1, color: COLORS.white, fontSize: 18, fontWeight: '800' },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  headerIconBtn: { padding: 4, position: 'relative' },
+  notifBadge:    {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: COLORS.overdue,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+    borderWidth: 1.5,
+    borderColor: COLORS.primary,
+  },
+  notifBadgeText: { color: COLORS.white, fontSize: 9, fontWeight: '800', lineHeight: 11 },
 
   customerCard:  { backgroundColor: COLORS.white, margin: 16, borderRadius: 12, padding: 16, elevation: 2, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 6 },
   customerName:  { fontSize: 16, fontWeight: '700', color: COLORS.text, marginBottom: 8 },
   customerDetail:{ fontSize: 13, color: COLORS.textMuted, marginBottom: 3 },
 
-  tilesRow:      { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingBottom: 8, backgroundColor: COLORS.background },
-  tile:          { flex: 1, backgroundColor: COLORS.white, borderRadius: 10, padding: 14, alignItems: 'center', elevation: 1, shadowColor: '#000', shadowOpacity: 0.04, shadowRadius: 4 },
-  tileValue:     { fontSize: 18, fontWeight: '800', color: COLORS.primary },
-  tileLabel:     { fontSize: 11, color: COLORS.textMuted, marginTop: 4 },
-
-  fallbackNote:  { fontSize: 11, color: COLORS.warning, textAlign: 'center', paddingVertical: 6 },
+  fallbackBanner:{ backgroundColor: '#fffbeb', borderLeftWidth: 3, borderLeftColor: '#f59e0b', marginHorizontal: 16, marginBottom: 4, borderRadius: 6, paddingHorizontal: 12, paddingVertical: 8 },
+  fallbackNote:  { fontSize: 12, color: '#92400e', lineHeight: 18 },
 
   sectionTitle:  { fontSize: 13, fontWeight: '700', color: COLORS.textMuted, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10, textTransform: 'uppercase', letterSpacing: 0.5 },
 
-  loanCard:      { backgroundColor: COLORS.white, marginHorizontal: 16, borderRadius: 12, padding: 16, elevation: 2, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 6, borderLeftWidth: 4, borderLeftColor: COLORS.primary },
-  loanHeader:    { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  loanType:      { fontSize: 15, fontWeight: '700', color: COLORS.text },
-  loanNo:        { fontSize: 11, color: COLORS.textMuted },
-  loanGrid:      { flexDirection: 'row', flexWrap: 'wrap' },
-  loanFieldCell: { width: '50%', marginBottom: 8 },
-  loanFieldLabel:{ fontSize: 11, color: COLORS.textMuted },
-  loanFieldValue:{ fontSize: 14, fontWeight: '700', color: COLORS.text },
-  loanDate:      { fontSize: 11, color: COLORS.textMuted, marginTop: 4 },
+  loanCard:      {
+    backgroundColor: COLORS.white,
+    marginHorizontal: 16,
+    borderRadius: 14,
+    padding: 16,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.07,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    borderLeftWidth: 4,
+    borderLeftColor: COLORS.primary,
+  },
+  loanHeaderRow:  { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
+  loanHeaderLeft: { flex: 1, gap: 6, minWidth: 0 },
+  loanHeaderRight:{ maxWidth: '44%', alignItems: 'flex-end', paddingTop: 2 },
+  loanNoRow:      { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  loanNo:         { fontSize: 16, fontWeight: '800', color: COLORS.text, flexShrink: 1 },
+  loanTypeRow:    { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  loanType:       { fontSize: 12, color: COLORS.textMuted, flexShrink: 1 },
+  customerNameRow:{ flexDirection: 'row', alignItems: 'flex-start', gap: 4, justifyContent: 'flex-end' },
+  loanCustomerName: { fontSize: 13, fontWeight: '600', color: COLORS.text, textAlign: 'right', flexShrink: 1 },
+  loanDivider:    { height: StyleSheet.hairlineWidth, backgroundColor: COLORS.border, marginVertical: 12 },
+  loanGrid:       { flexDirection: 'row', flexWrap: 'wrap', rowGap: 4 },
+  loanFieldCell:  { width: '50%', marginBottom: 10, paddingRight: 8 },
+  loanFieldLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 3 },
+  loanFieldLabel: { fontSize: 11, color: COLORS.textMuted, fontWeight: '600' },
+  loanFieldValue: { fontSize: 14, fontWeight: '700', color: COLORS.text, paddingLeft: 18 },
 
   emptyBox:      { alignItems: 'center', paddingVertical: 60, paddingHorizontal: 32 },
   emptyIcon:     { fontSize: 48, marginBottom: 12 },

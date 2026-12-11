@@ -6,6 +6,10 @@ export const sendOtp = (mobile: string) =>
 export const verifyOtp = (mobile: string, otp: string) =>
   api.post('/auth/otp/verify', { mobile_no: mobile, otp }, { timeout: 20000 });
 
+/** Registration / account-restore flow — returns Set MPIN token for inactive accounts. */
+export const verifyOtpForSetup = (mobile: string, otp: string) =>
+  api.post('/auth/otp/verify', { mobile_no: mobile, otp, flow: 'setup' }, { timeout: 20000 });
+
 export const register = (payload: {
   otp_token: string;
   mpin: string;
@@ -34,3 +38,7 @@ export const resetMpin = (payload: {
   new_mpin: payload.new_mpin,
   new_mpin_confirm: payload.new_mpin_confirm,
 });
+
+/** Enable or disable biometric login for this account on the server. */
+export const updateBiometricEnabled = (enabled: boolean) =>
+  api.put('/profile/biometric', { enabled });

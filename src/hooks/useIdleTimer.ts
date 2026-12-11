@@ -14,7 +14,7 @@ import { useAuthStore } from '../stores/authStore';
  * Any touch resets the countdown. AppState background also pauses the timer.
  */
 export function useIdleTimer() {
-  const { logout, sessionIdleMinutes } = useAuthStore();
+  const { softLogout, sessionIdleMinutes } = useAuthStore();
   const timeoutMs = sessionIdleMinutes * 60 * 1000;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -28,14 +28,16 @@ export function useIdleTimer() {
   const resetTimer = useCallback(() => {
     clearTimer();
     timer.current = setTimeout(async () => {
-      await logout();
+      // Use softLogout when biometric is opted-in so the stored refresh token
+      // is preserved and the user can re-auth with fingerprint instead of MPIN.
+      await softLogout();
       Toast.show({
         type: 'info',
         text1: 'Session timed out for security.',
         visibilityTime: 4000,
       });
     }, timeoutMs);
-  }, [logout, timeoutMs, clearTimer]);
+  }, [softLogout, timeoutMs, clearTimer]);
 
   // Start / restart on mount and whenever timeoutMs changes
   useEffect(() => {

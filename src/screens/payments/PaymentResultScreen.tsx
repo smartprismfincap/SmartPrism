@@ -12,7 +12,7 @@ const CONFIG = {
     icon:       '✅',
     iconColor:  COLORS.success,
     title:      'Payment Submitted Successfully',
-    subtitle:   'Your EMI schedule will be updated within 1 working day.',
+    subtitle:   'Your EMI schedule will be updated within a few days.',
   },
   FAILED: {
     icon:       '❌',
@@ -24,7 +24,7 @@ const CONFIG = {
     icon:       '⏳',
     iconColor:  '#f59e0b',
     title:      'Awaiting Confirmation',
-    subtitle:   'If you have paid, your EMI schedule will reflect within 1 working day.',
+    subtitle:   'If you have paid, your EMI schedule will reflect within a few days.',
   },
 } as const;
 

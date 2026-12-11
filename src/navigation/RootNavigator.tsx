@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, Image, ActivityIndicator, StyleSheet } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { useAuthStore } from '../stores/authStore';
 import { useConfigStore } from '../stores/configStore';
 import { getAppConfig } from '../api/paymentApi';
+import { parseYesNoConfig } from '../utils/appConfig';
 import { navigationRef } from './navigationRef';
 import { COLORS } from '../constants/colors';
+import { LOGO } from '../constants/branding';
 import AuthStack from './AuthStack';
 import AppStack from './AppStack';
 
@@ -13,7 +15,8 @@ import AppStack from './AppStack';
 function SplashScreen() {
   return (
     <View style={styles.splash}>
-      <ActivityIndicator size="large" color={COLORS.primary} />
+      <Image source={LOGO} style={styles.splashLogo} resizeMode="contain" accessibilityLabel="Smart Prism logo" />
+      <ActivityIndicator size="large" color={COLORS.primary} style={styles.splashSpinner} />
     </View>
   );
 }
@@ -29,9 +32,13 @@ function AuthenticatedRoot() {
         const cfg     = res.data.data;
         const minutes = Number(cfg.session_idle_minutes ?? 10);
         setConfig({
-          allowPartialPayment: cfg.allow_partial_payment === true || cfg.allow_partial_payment === 1,
-          sessionIdleMinutes:  minutes,
-          upiMerchantName:     cfg.upi_merchant_name ?? '',
+          allowPartialPayment:  parseYesNoConfig(cfg.allow_partial_payment, true),
+          sessionIdleMinutes:   minutes,
+          upiMerchantName:      cfg.upi_merchant_name ?? '',
+          appBrandName:         cfg.app_brand_name ?? '',
+          companyContactName:   cfg.company_contact_name ?? '',
+          companyEmail:         cfg.company_email ?? '',
+          companyPhone:         cfg.company_phone ?? '',
         });
         setSessionIdleMinutes(minutes);
       })
@@ -68,4 +75,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  splashLogo:    { width: 72, height: 72, marginBottom: 24 },
+  splashSpinner: { marginTop: 8 },
 });
